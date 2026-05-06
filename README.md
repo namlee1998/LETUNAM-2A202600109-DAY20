@@ -1,156 +1,164 @@
-# Lab 20: Multi-Agent Research System Starter
+# Multi-Agent Research Lab
 
-Starter repo cho bài lab **Multi-Agent Systems**: xây dựng hệ thống nghiên cứu gồm **Supervisor + Researcher + Analyst + Writer** và benchmark với single-agent baseline.
+## Tổng quan
 
-> Mục tiêu của repo này là cung cấp **production-grade skeleton** để học viên phát triển code cá nhân. Các phần logic quan trọng được để ở dạng `TODO` để học viên tự triển khai.
+Đây là skeleton của một lab multi-agent research workflow.
+Nội dung chính gồm:
 
-## Learning outcomes
+- `src/multi_agent_research_lab/cli.py`: CLI entrypoint với 2 command `baseline` và `multi-agent`.
+- `src/multi_agent_research_lab/graph/workflow.py`: định nghĩa pipeline LangGraph, supervisor routing giữa các agent.
+- `src/multi_agent_research_lab/core/state.py`: model trạng thái chung `ResearchState` và trace.
+- `src/multi_agent_research_lab/services/llm_client.py`: wrapper LLM/OpenAI/OpenRouter, gộp token và latency.
+- `src/multi_agent_research_lab/evaluation/benchmark.py`: benchmark so sánh single-agent vs multi-agent.
+- `reports/`: chứa output benchmark và trace sau khi chạy.
+- `tests/`: kiểm thử unit cho các agent và report rendering.
 
-Sau 2 giờ lab, học viên cần có thể:
+## Cấu trúc chính
 
-1. Thiết kế role rõ ràng cho nhiều agent.
-2. Xây dựng shared state đủ thông tin cho handoff.
-3. Thêm guardrail tối thiểu: max iterations, timeout, retry/fallback, validation.
-4. Trace được luồng chạy và giải thích agent nào làm gì.
-5. Benchmark single-agent vs multi-agent theo quality, latency, cost.
+- `src/multi_agent_research_lab/agents/`: định nghĩa các agent `researcher`, `analyst`, `writer`, `supervisor`, `critic`.
+- `src/multi_agent_research_lab/graph/`: xây dựng state graph và `run_pipeline(query)`.
+- `src/multi_agent_research_lab/evaluation/`: benchmark và report.
+- `src/multi_agent_research_lab/observability/`: logging và tracing.
 
-## Architecture mục tiêu
+## Workflow của bài
 
-```text
-User Query
-   |
-   v
-Supervisor / Router
-   |------> Researcher Agent  -> research_notes
-   |------> Analyst Agent     -> analysis_notes
-   |------> Writer Agent      -> final_answer
-   |
-   v
-Trace + Benchmark Report
+1. `supervisor` đọc `ResearchState` và quyết định agent tiếp theo.
+2. Nếu chưa có `research_notes`, workflow đi qua `researcher`.
+3. Nếu đã có `research_notes` nhưng chưa có `analysis_notes`, workflow đi qua `analyst`.
+4. Nếu đã có `analysis_notes` nhưng chưa có `final_answer`, workflow đi qua `writer`.
+5. `critic` có thể chạy để đánh giá/chấm lại kết quả.
+6. Sau mỗi agent, trạng thái trở lại `supervisor` để kiểm tra bước tiếp theo.
+7. Khi `final_answer` đã có hoặc đạt giới hạn iteration, workflow kết thúc.
+
+```mermaid
+flowchart TD
+    Supervisor[Supervisor]
+    Researcher[Researcher]
+    Analyst[Analyst]
+    Writer[Writer]
+    Critic[Critic]
+    Done[Done]
+
+    Supervisor -->|no research_notes| Researcher
+    Supervisor -->|has research_notes| Analyst
+    Supervisor -->|has analysis_notes| Writer
+    Supervisor -->|review required| Critic
+    Supervisor -->|final_answer ready| Done
+
+    Researcher --> Supervisor
+    Analyst --> Supervisor
+    Writer --> Supervisor
+    Critic --> Supervisor
 ```
 
-## Cấu trúc repo
+## Cách dùng
 
-```text
-.
-├── src/multi_agent_research_lab/
-│   ├── agents/              # Agent interfaces + skeletons
-│   ├── core/                # Config, state, schemas, errors
-│   ├── graph/               # LangGraph workflow skeleton
-│   ├── services/            # LLM, search, storage clients
-│   ├── evaluation/          # Benchmark/evaluation skeleton
-│   ├── observability/       # Logging/tracing hooks
-│   └── cli.py               # CLI entrypoint
-├── configs/                 # YAML configs for lab variants
-├── docs/                    # Lab guide, rubric, design notes
-├── tests/                   # Unit tests for skeleton behavior
-├── notebooks/               # Optional notebook entrypoint
-├── scripts/                 # Helper scripts
-├── .env.example             # Environment variables template
-├── pyproject.toml           # Python project config
-├── Dockerfile               # Containerized dev/runtime
-└── Makefile                 # Common commands
-```
+### 1. Chuẩn bị môi trường
 
-## Quickstart
-
-### 1. Tạo môi trường
+1. Kích hoạt virtualenv:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
-pip install -e "[dev]"
-cp .env.example .env
+source .venv/Scripts/activate
 ```
 
-### 2. Cấu hình API keys
-
-Mở `.env` và điền key cần thiết.
+2. Cài dependencies và cài package dưới dạng editable:
 
 ```bash
-OPENAI_API_KEY=...
-# optional
+python -m pip install -e .
+```
+
+3. Tạo file `.env` ở gốc repo với thông tin API:
+
+```env
+OPENAI_API_KEY=your-api-key-here
+OPENAI_MODEL=gpt-4o-mini
+```
+
+Tùy chọn:
+
+```env
 LANGSMITH_API_KEY=...
 TAVILY_API_KEY=...
+LOG_LEVEL=INFO
 ```
 
-### 3. Chạy smoke test
+### 2. Chạy CLI demo
+
+- Single-agent baseline:
 
 ```bash
-make test
-python -m multi_agent_research_lab.cli --help
+malab baseline --query "What are the main impacts of AI on the labor market?"
 ```
 
-### 4. Chạy baseline skeleton
+- Multi-agent workflow:
 
 ```bash
-python -m multi_agent_research_lab.cli baseline \
-  --query "Research GraphRAG state-of-the-art and write a 500-word summary"
+malab multi-agent --query "What are the main impacts of AI on the labor market?"
 ```
 
-Lệnh này chỉ chạy khung baseline tối giản. Học viên cần tự triển khai logic LLM thực tế trong `src/multi_agent_research_lab/services/llm_client.py`.
-
-### 5. Chạy multi-agent skeleton
+Nếu `malab` chưa có, bạn có thể chạy trực tiếp bằng Python sau khi đã cài package:
 
 ```bash
-python -m multi_agent_research_lab.cli multi-agent \
-  --query "Research GraphRAG state-of-the-art and write a 500-word summary"
+python -m multi_agent_research_lab.cli baseline --query "..."
+python -m multi_agent_research_lab.cli multi-agent --query "..."
 ```
 
-Mặc định lệnh sẽ báo các `TODO` cần làm. Đây là chủ đích của starter repo.
+## Chạy benchmark
 
-## Milestones trong 2 giờ lab
+Benchmark so sánh hai chế độ `single-agent` và `multi-agent`, ghi ra:
 
-| Thời lượng | Milestone | File gợi ý |
-|---:|---|---|
-| 0-15' | Setup, chạy baseline skeleton | `cli.py`, `services/llm_client.py` |
-| 15-45' | Build Supervisor / router | `agents/supervisor.py`, `graph/workflow.py` |
-| 45-75' | Thêm Researcher, Analyst, Writer | `agents/*.py`, `core/state.py` |
-| 75-95' | Trace + benchmark single vs multi | `observability/tracing.py`, `evaluation/benchmark.py` |
-| 95-115' | Peer review theo rubric | `docs/peer_review_rubric.md` |
-| 115-120' | Exit ticket | `docs/lab_guide.md` |
+- `reports/benchmark_raw.json`
+- `reports/benchmark_report.md`
+- `reports/traces.jsonl`
 
-## Quy ước production trong repo
-
-- Tách rõ `agents`, `services`, `core`, `graph`, `evaluation`, `observability`.
-- Không hard-code API key trong code.
-- Tất cả input/output chính dùng Pydantic schema.
-- Có type hints, linting, formatting, unit test tối thiểu.
-- Có logging/tracing hook ngay từ đầu.
-- Không để agent chạy vô hạn: dùng `max_iterations`, `timeout_seconds`.
-- Có benchmark report thay vì chỉ demo output đẹp.
-
-## TODO chính cho học viên
-
-Tìm trong code các marker:
+### Câu lệnh benchmark cơ bản
 
 ```bash
-grep -R "TODO(student)" -n src tests docs
+python -m multi_agent_research_lab.evaluation.benchmark \
+  --query "What are the main impacts of AI on the labor market?" \
+  --runs 2 \
+  --output reports
 ```
 
-Các phần học viên cần tự làm:
+Nếu muốn benchmark nhiều truy vấn cùng lúc:
 
-1. Implement LLM client.
-2. Implement web/search client hoặc mock search source.
-3. Implement routing decision trong Supervisor.
-4. Implement từng worker agent.
-5. Build LangGraph workflow.
-6. Thêm tracing provider thật: LangSmith, Langfuse hoặc OpenTelemetry.
-7. Viết benchmark report.
+```bash
+python -m multi_agent_research_lab.evaluation.benchmark \
+  --query "What are the main impacts of AI on the labor market?" \
+  --query "Explain the key differences between RAG and fine-tuning for LLMs." \
+  --runs 3
+```
 
-## Deliverables
+### Điểm quan trọng
 
-Học viên nộp:
+- `--runs`: số lần lặp cho mỗi truy vấn.
+- `--output`: thư mục chứa `benchmark_report.md`, `benchmark_raw.json`, `traces.jsonl`.
+- Nếu không chỉ định `--query`, benchmark dùng hai truy vấn mặc định.
 
-1. GitHub repo cá nhân.
-2. Screenshot trace hoặc link trace.
-3. `reports/benchmark_report.md` so sánh single vs multi-agent.
-4. Một đoạn giải thích failure mode và cách fix.
+## Kết quả benchmark
 
-## References
+Sau khi chạy, mở file:
 
-- Anthropic: Building effective agents — https://www.anthropic.com/engineering/building-effective-agents
-- OpenAI Agents SDK orchestration/handoffs — https://developers.openai.com/api/docs/guides/agents/orchestration
-- LangGraph concepts — https://langchain-ai.github.io/langgraph/concepts/
-- LangSmith tracing — https://docs.smith.langchain.com/
-- Langfuse tracing — https://langfuse.com/docs
+- `reports/benchmark_report.md` để xem tóm tắt so sánh.
+- `reports/benchmark_raw.json` để xem chi tiết từng lượt chạy.
+
+## Ghi chú
+
+- `src/multi_agent_research_lab/evaluation/benchmark.py` dùng `LLMClient` và `LLMJudge` để đo chất lượng và hallucination.
+- `src/multi_agent_research_lab/graph/workflow.py` là trái tim của multi-agent pipeline.
+- `src/multi_agent_research_lab/core/state.py` lưu toàn bộ state và phép trace các agent.
+
+---
+
+## Tóm tắt nhanh các lệnh chính
+
+| Mục đích | Lệnh |
+|---|---|
+| Cài package | `python -m pip install -e .` |
+| Chạy baseline | `malab baseline --query "..."` |
+| Chạy multi-agent | `malab multi-agent --query "..."` |
+| Chạy benchmark | `python -m multi_agent_research_lab.evaluation.benchmark --query "..." --runs 2` |
+
+## Những điểm đã làm thêm:
+1. đã dùng thêm critic agent.
+2. đã làm guardrail cho hệ thống.

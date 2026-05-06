@@ -1,34 +1,65 @@
-"""Shared state for the multi-agent workflow.
-
-Students should extend this file when adding new agents, outputs, or evaluation metrics.
+"""
+core/state.py — Shared state cho toàn bộ LangGraph workflow.
+Mỗi agent CHỈ được ghi vào field của mình.
 """
 
-from typing import Any
-
+from typing import Literal
 from pydantic import BaseModel, Field
+import time
 
-from multi_agent_research_lab.core.schemas import AgentResult, ResearchQuery, SourceDocument
+
+class TraceEntry(BaseModel):
+    agent: str
+    action: str
+    input_summary: str
+    output_summary: str
+    latency_ms: float
+    timestamp: float = Field(default_factory=time.time)
+    input_tokens: int = 0    
+    output_tokens: int = 0 
 
 
 class ResearchState(BaseModel):
-    """Single source of truth passed through the workflow."""
+    # === Input ===
+    query: str
 
-    request: ResearchQuery
+    # === Agent fields — mỗi agent chỉ ghi vào field của mình ===
+    research_notes: str = ""     
+    analysis_notes: str = ""     
+    final_answer: str = "" 
+    critique_notes: str = ""     
+    quality_score: int = 0       
+
+    # === Control flow ===
     iteration: int = 0
-    route_history: list[str] = Field(default_factory=list)
+    status: Literal[
+        "routing", "researching", "analyzing", "writing", "critiquing", "done", "error"
+        
+    ] = "routing"
+    next_node: str = ""          # Supervisor quyết định
 
-    sources: list[SourceDocument] = Field(default_factory=list)
-    research_notes: str | None = None
-    analysis_notes: str | None = None
-    final_answer: str | None = None
+    # === Observability ===
+    trace: list[TraceEntry] = Field(default_factory=list)
+    error_message: str = ""
 
-    agent_results: list[AgentResult] = Field(default_factory=list)
-    trace: list[dict[str, Any]] = Field(default_factory=list)
-    errors: list[str] = Field(default_factory=list)
-
-    def record_route(self, route: str) -> None:
-        self.route_history.append(route)
-        self.iteration += 1
-
-    def add_trace_event(self, name: str, payload: dict[str, Any]) -> None:
-        self.trace.append({"name": name, "payload": payload})
+    def add_trace(
+        self,
+        agent: str,
+        action: str,
+        input_summary: str,
+        output_summary: str,
+        latency_ms: float,
+        input_tokens: int = 0,    # ← THÊM
+        output_tokens: int = 0, 
+    ) -> "ResearchState":
+        """Trả về state mới với trace entry được append (immutable)."""
+        entry = TraceEntry(
+            agent=agent,
+            action=action,
+            input_summary=input_summary,
+            output_summary=output_summary,
+            latency_ms=latency_ms,
+            input_tokens=input_tokens,    
+            output_tokens=output_tokens,
+        )
+        return self.model_copy(update={"trace": [*self.trace, entry]})
