@@ -162,3 +162,8 @@ Sau khi chạy, mở file:
 ## Những điểm đã làm thêm:
 1. đã dùng thêm critic agent.
 2. đã làm guardrail cho hệ thống.
+
+## Các file cần nộp:
+1. Các ảnh cần nộp tại screenshots
+2. reports/benchmark_report.md
+3. failure_modes.md
